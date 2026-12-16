@@ -11,9 +11,9 @@
     "dataset_commit": {
       "description": "A full Git revision, or null exclusively for an unpublished preview.",
       "type": ["string", "null"],
-      "pattern": "^[0-9a-f]{40}$"
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
     },
-    "implementation_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "implementation_commit": {"type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"},
     "results": {
       "type": "object",
       "propertyNames": {"pattern": "^[a-z-]+/(valid|invalid)/[a-z0-9-]+-[0-9]{5}(-[a-z-]+)?$"},

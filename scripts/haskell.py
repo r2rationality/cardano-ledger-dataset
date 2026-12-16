@@ -100,7 +100,7 @@ def classify(sample, got):
     if status in ("skip", "error"):
         require(len(got) == 3 and isinstance(got[2], str) and got[2], case)
         reason = "unsupported" if status == "skip" else "error"
-        return f"{reason}: {got[2]}", {}
+        return f"{reason}: {got[2]}"
     require(len(got) == 4 and got[2] == scope, case)
     value = got[3]
     if status == "rejected":
@@ -109,20 +109,20 @@ def classify(sample, got):
     require(status == "accepted", case)
     if scope == "decision":
         if value is not None:
-            return "error: unexpected successor for decision-only rule", {}
+            return "error: unexpected successor for decision-only rule"
         if sample.expected is None:
-            return "transition: accepted an invalid input", {}
-        return "incomplete: no successor returned", {}
+            return "transition: accepted an invalid input"
+        return "incomplete: no successor returned"
 
     project, layout = (None, sample.state_type) if scope == "state" else PROJECTIONS[scope]
     try:
         actual = typed.normalized(layout, value)
     except ValueError as exc:
-        return f"error: invalid {scope} successor: {exc}", {}
+        return f"error: invalid {scope} successor: {exc}"
     if project is None or sample.expected is None:
         return accepted(sample, actual)
 
     expected = typed.normalized(layout, project(typed.decode(sample.state_type, sample.expected)))
     if expected != actual:
-        return "state: successor mismatch", {"expected": expected, "actual": actual}
-    return f"incomplete: only the {scope} projection was compared", {}
+        return "state: successor mismatch"
+    return f"incomplete: only the {scope} projection was compared"

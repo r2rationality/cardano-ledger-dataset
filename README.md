@@ -48,9 +48,14 @@ Write exactly one file per case under `.cache/actual/rule/name/`. Omit the `vali
 python scripts/verify.py dataset/conway --actual .cache/actual --implementation my-ledger --preview
 ```
 
-The verifier writes `results.json`, `results.md`, `summary.json` and `issues.json` under `.cache/previews/my-ledger/`. Use `--work DIR` to write under `DIR/my-ledger/`. The local implementation name defaults to `actual`. For a filtered run, repeat `--rule` for exactly the rules submitted, for example `--rule GOV --rule GOVS`. Filtered reports are always local.
+The verifier writes two reports under `.cache/previews/my-ledger/`.
 
-The verifier generates the report version and timestamp. Optional `--implementation-commit` and `--dataset-commit` record full Git revisions. Supplying a dataset revision without `--preview` publishes a full report under `dataset/reports/conway/`.
+- `results.json` records each case's verdict and any failure message.
+- `results.md` shows pass and failure counts by rule and test family, pass rates for valid and invalid inputs, and counts by failure reason.
+
+Use `--work DIR` to write under `DIR/my-ledger/`. The local implementation name defaults to `actual`. For a filtered run, repeat `--rule` for exactly the rules submitted, for example `--rule GOV --rule GOVS`. Filtered reports are always local.
+
+The verifier generates the report version and timestamp. Optional `--implementation-commit` and `--dataset-commit` record full Git revisions (40 hexadecimal characters for SHA-1 or 64 for SHA-256). Supplying a dataset revision without `--preview` publishes a full report under `dataset/reports/conway/`.
 
 A complete run exits with `0` for all passes or `1` for case failures. Missing, extra or malformed files stop scoring with exit code `2`.
 
@@ -75,6 +80,8 @@ The [verifier](Dockerfile.verify) and [generator](Dockerfile) require Docker wit
 docker build --platform linux/amd64 -f Dockerfile.verify -t ledger-verify:local .
 python scripts/verify.py dataset/conway --preview
 ```
+
+The replay writes the Docker image ID and each rule's comparison scope to `results.md`. These details are available only during replay, so rendering the JSON report separately omits them.
 
 The [Haskell adapter](app/Verification) constructs native signatures and recomputes block body sizes and hashes. It skips inputs it cannot translate, including abstract Plutus scripts. A discrepancy can arise in translation or in the ledger itself.
 

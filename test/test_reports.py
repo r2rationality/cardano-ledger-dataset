@@ -1,13 +1,15 @@
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import cbor
 from dataset import RULES, Sample, strict
 from haskell import SCOPE
 from reports import render, validate
-from verify import compare, report_path
+from verify import compare, main
 
 
 class Reports(unittest.TestCase):
@@ -26,10 +28,23 @@ class Reports(unittest.TestCase):
         with self.assertRaises(ValueError):
             render([self.path], self.report({"other/valid/interval-00000": True}))
 
+    def test_family_counts(self):
+        paths = ["utxo/valid/reference-script-fees-00000", "utxo/invalid/reference-script-fees-00001",
+                 "utxow/valid/reference-script-fees-00000", "pool/valid/dispatch-00069-retire-pool",
+                 "pool/invalid/dispatch-00070-register-pool"]
+        report = self.report({paths[0]: True, paths[2]: True, paths[3]: True, paths[4]: "transition: accepted"})
+        text = render(paths, report)
+        self.assertIn("| UTXO/refs | 1 | 1 |", text)
+        self.assertIn("| UTXOW/refs | 1 | 0 |", text)
+        self.assertIn("| POOL/dispatch | 1 | 1 |", text)
+        self.assertIn("| missing | 1 |", text)
+        self.assertNotIn("Haskell replay", text)
+        self.assertNotIn("comparison scope", text)
+
     def test_optional_metadata(self):
         report = dict(version="2", generated_at=0, results={self.path: True})
-        for dataset in (None, "b" * 40):
-            for implementation in (None, "a" * 40):
+        for dataset in (None, "b" * 40, "b" * 64):
+            for implementation in (None, "a" * 40, "a" * 64):
                 supplied = {k: v for k, v in (("dataset_commit", dataset), ("implementation_commit", implementation)) if v}
                 text = render([self.path], report | supplied)
                 self.assertIn("Conway, protocol 10.0", text)
@@ -44,7 +59,9 @@ class Reports(unittest.TestCase):
                 validate({k: v for k, v in report.items() if k != key})
 
     def test_metadata(self):
-        validate(self.report({self.path: True}) | {"dataset_commit": "b" * 40})
+        for size in (39, 41, 63, 65):
+            with self.assertRaises(ValueError):
+                validate(self.report({self.path: True}) | {"dataset_commit": "b" * size})
         for change in ({"version": "1"}, {"dataset_commit": "main"}, {"generated_at": True},
                        {"implementation_commit": "short"}, {"unexpected": True},
                        {"results": {"UTXO/valid/interval-00000": True}},
@@ -56,8 +73,7 @@ class Reports(unittest.TestCase):
 
     def score(self, reply, native=False, sample=None):
         sample = sample or self.ref
-        result, _, _ = compare([(sample, reply)], native)
-        return result[sample.path]
+        return compare([(sample, reply)], native)[sample.path]
 
     def test_full_state(self):
         self.assertIs(self.score(self.ref.expected), True)
@@ -87,18 +103,18 @@ class Reports(unittest.TestCase):
             path = f"utxo/{'valid' if valid else 'invalid'}/interval-{i:05d}"
             sample = Sample(path, f"UTXO/interval/{i}", {}, self.ref.expected if valid else None)
             rows.append((sample, [sample.case, *reply]))
-        results, summary, issues = compare(rows, True)
+        results = compare(rows, True)
         self.assertEqual(len(results), len(rows))
-        self.assertEqual(summary["totals"], {"passed": 0, "failed": 5})
-        self.assertEqual(summary["failures"], {"transition": 2, "error": 2, "state": 1})
-        self.assertEqual([x["reason"] for x in issues], ["transition", "error", "error", "state", "transition"])
-        self.assertEqual(issues[0]["message"], "fee too low: expected more")
-        self.assertEqual(issues[1]["message"], "exception")
-        self.assertEqual(issues[3]["expected"], [1, 0, 0, []])
-        self.assertEqual(issues[4]["actual"], actual)
+        self.assertEqual(list(results.values()), [
+            "transition: fee too low: expected more", "error: exception", "error: invalid utxo successor: unsigned",
+            "state: successor mismatch", "transition: accepted an invalid input",
+        ])
         text = render(results, self.report(results))
         self.assertIn("0.00% (0/5) passed. 5 failed.", text)
         self.assertIn("| transition | 2 |", text)
+        self.assertIn("| error | 2 |", text)
+        self.assertIn("| state | 1 |", text)
+        self.assertIn("| UTXO/interval | 0 | 5 |", text)
 
     def test_native_scopes(self):
         root = Path(__file__).resolve().parents[1] / "dataset/conway"
@@ -166,20 +182,41 @@ class Reports(unittest.TestCase):
         reply[3] = [1, previous, current, None, [100, [utxo, missing_stake, 0], snap]]
         self.assertEqual(self.score(reply, True, sample), "state: successor mismatch")
 
-    def test_scores_and_preview(self):
+    def test_replay_report(self):
         ref = self.ref
         rows = [(ref, [ref.case, "accepted", "utxo", [1, 0, 0, []]])]
         rejected = Sample("utxo/invalid/interval-00001", "UTXO/interval/1", {}, None)
         rows.append((rejected, [rejected.case, "rejected", "utxo", "failure"]))
-        result, summary, issues = compare(rows, True)
-        self.assertEqual(summary["totals"], {"passed": 1, "failed": 1})
-        self.assertEqual(summary["byRule"]["UTXO"], summary["totals"])
-        self.assertEqual(summary["byFamily"]["UTXO/interval"], summary["totals"])
-        self.assertEqual(summary["failures"], {"incomplete": 1})
-        self.assertEqual([issue["path"] for issue in issues], [ref.path])
-        self.assertIn("50.00% (1/2) passed. 1 failed.", render(result, self.report(result)))
-        work = Path(".cache/previews/haskell")
-        self.assertEqual(report_path(Path("dataset/conway"), work, "haskell", True), work / "results")
+        results = compare(rows, True)
+        self.assertIs(results[rejected.path], True)
+        self.assertTrue(results[ref.path].startswith("incomplete: "))
+        text = render(results, self.report(results), replay_image="sha256:abc")
+        self.assertIn("Haskell replay image `sha256:abc`", text)
+        self.assertIn("50.00% (1/2) passed. 1 failed.", text)
+        self.assertIn("| UTXO (`utxo`) | 0.00% (0/1) | 100.00% (1/1) | 1 | 1 |", text)
+        self.assertIn("| UTXO/interval | 1 | 1 |", text)
+        self.assertIn("| incomplete | 1 |", text)
+
+    def test_preview_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus = root / "conway"
+            corpus.mkdir()
+            case = root / "actual/utxo/interval-00000"
+            case.mkdir(parents=True)
+            work = root / "previews"
+            output = work / "test-ledger"
+            argv = ["verify.py", str(corpus), "--actual", str(root / "actual"), "--rule", "UTXO",
+                    "--work", str(work), "--implementation", "test-ledger"]
+            with (patch.object(sys, "argv", argv), patch("verify.read_corpus", return_value=[self.ref]),
+                  patch("builtins.print")):
+                for fee, code in ((1, 0), (2, 1)):
+                    (case / "state.utxo-state.cbor").write_bytes(cbor.encode([cbor.Map(), fee, [], 0]))
+                    self.assertEqual(main(), code)
+                    self.assertEqual({p.name for p in output.iterdir()}, {"results.json", "results.md"})
+            report = strict((output / "results.json").read_bytes())
+            self.assertEqual(report["results"], {self.path: "state: successor mismatch"})
+            self.assertIn("| UTXO/interval | 0 | 1 |", (output / "results.md").read_text(encoding="utf-8"))
 
     def test_incomplete_and_skipped_fail(self):
         case = self.ref.case

@@ -376,24 +376,22 @@ def typed_results(root, samples, *, rules=None):
 
 def rejected(sample, reason=""):
     if sample.expected is None:
-        return True, {}
-    return "transition: " + (reason or "rejected a valid input"), {}
+        return True
+    return "transition: " + (reason or "rejected a valid input")
 
 
 def accepted(sample, actual):
     if sample.expected is None:
-        return "transition: accepted an invalid input", {"actual": actual}
+        return "transition: accepted an invalid input"
     expected = typed.decode(sample.state_type, sample.expected, normalize=True)
-    if expected != actual:
-        return "state: successor mismatch", {"expected": expected, "actual": actual}
-    return True, {}
+    return True if expected == actual else "state: successor mismatch"
 
 
 def full_result(sample, data):
     if isinstance(data, str):
-        return data, {}
+        return data
     if data == sample.expected:
-        return True, {}
+        return True
     if data is None:
         return rejected(sample)
     return accepted(sample, typed.decode(sample.state_type, data, normalize=True))

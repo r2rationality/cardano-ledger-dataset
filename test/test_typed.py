@@ -109,8 +109,8 @@ class TypedValues(unittest.TestCase):
             return cbor.encode([cbor.Map(), 1, deposits, 0])
 
         sample = Sample("utxo/valid/deposits-00000", "UTXO/deposits/0", {}, state([first, second]))
-        self.assertIs(full_result(sample, state([second, first]))[0], True)
-        self.assertEqual(full_result(sample, state([first]))[0], "state: successor mismatch")
+        self.assertIs(full_result(sample, state([second, first])), True)
+        self.assertEqual(full_result(sample, state([first])), "state: successor mismatch")
 
         def pool(owners):
             value = [owners, 1, cbor.Rational((1, 2)), 1, [0, 1]]
@@ -148,7 +148,7 @@ class TypedValues(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "wrong rule directories"):
                 list(typed_results(root, [sample]))
             [(ref, data)] = typed_results(root, [sample], rules=["POOL"])
-            self.assertIs(full_result(ref, data)[0], True)
+            self.assertIs(full_result(ref, data), True)
             state.write_bytes(bytes.fromhex("83a0a0a201030104"))
             with self.assertRaisesRegex(ValueError, "duplicate map key"):
                 list(typed_results(root, [sample], rules=["POOL"]))
@@ -166,7 +166,7 @@ class TypedValues(unittest.TestCase):
                     list(typed_results(root, [sample], rules=["POOL"]))
                 marker.write_bytes(b"no result")
                 [(ref, data)] = typed_results(root, [sample], rules=["POOL"])
-                self.assertEqual(full_result(ref, data)[0], f"{name}: no result")
+                self.assertEqual(full_result(ref, data), f"{name}: no result")
                 marker.unlink()
 
     def test_nested_set_duplicates(self):
@@ -192,7 +192,7 @@ class TypedValues(unittest.TestCase):
 
             def read():
                 [(ref, data)] = typed_results(root, [sample])
-                return full_result(ref, data)[0]
+                return full_result(ref, data)
 
             with self.assertRaises(ValueError):
                 read()
