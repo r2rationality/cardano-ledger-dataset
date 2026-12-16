@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cardano ledger conformance report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "generated_at", "results"],
+  "properties": {
+    "version": {"const": "2"},
+    "generated_at": {"type": "integer", "minimum": 0},
+    "protocol_version": {"const": "10.0"},
+    "dataset_commit": {
+      "description": "A full Git revision, or null exclusively for an unpublished preview.",
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "implementation_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "results": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z-]+/(valid|invalid)/[a-z0-9-]+-[0-9]{5}(-[a-z-]+)?$"},
+      "additionalProperties": {
+        "oneOf": [
+          {"const": true},
+          {"type": "string", "pattern": "^(transition|state|incomplete|unsupported|error): .+"}
+        ]
+      }
+    }
+  }
+}

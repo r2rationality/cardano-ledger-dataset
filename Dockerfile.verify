@@ -1,0 +1,149 @@
+# syntax=docker/dockerfile:1
+
+ARG HASKELL_IMAGE=docker.io/library/haskell:9.6.7@sha256:9ae9287b4b48a8e437c290b8aa1a4a0433a1c2a3d3cff965ad0883426a41c960
+ARG LEDGER_COMMIT=a421952868e225edda780cc4b297c69a3843f1d0
+
+FROM ${HASKELL_IMAGE} AS crypto-base
+
+ARG CABAL_JOBS=8
+
+ENV LANG=C.UTF-8 \
+    PKG_CONFIG_PATH=/usr/local/lib/pkgconfig
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+      autoconf \
+      automake \
+      autotools-dev \
+      libtool \
+      pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --chmod=755 <<'EOF' /usr/local/bin/checkout-pinned
+#!/bin/sh
+set -eu
+git init .
+git remote add origin "https://github.com/$1.git"
+git fetch --depth 1 origin "$2"
+git checkout --detach FETCH_HEAD
+test "$(git rev-parse HEAD)" = "$2"
+EOF
+
+FROM crypto-base AS libsodium-builder
+
+ARG LIBSODIUM_COMMIT=dbb48cce5429cb6585c9034f002568964f1ce567
+
+WORKDIR /opt/crypto/libsodium
+RUN checkout-pinned input-output-hk/libsodium "${LIBSODIUM_COMMIT}" \
+    && autoreconf -fi \
+    && install -m 0755 /usr/share/misc/config.guess build-aux/config.guess \
+    && install -m 0755 /usr/share/misc/config.sub build-aux/config.sub \
+    && ./configure --prefix=/usr/local --with-pic \
+    && make -j"${CABAL_JOBS}" \
+    && make DESTDIR=/opt/crypto-root install
+
+FROM crypto-base AS secp256k1-builder
+
+ARG LIBSECP256K1_COMMIT=acf5c55ae6a94e5ca847e07def40427547876101
+
+WORKDIR /opt/crypto/secp256k1
+RUN checkout-pinned bitcoin-core/secp256k1 "${LIBSECP256K1_COMMIT}" \
+    && ./autogen.sh \
+    && ./configure \
+      --prefix=/usr/local \
+      --with-pic \
+      --enable-module-schnorrsig \
+      --enable-module-recovery \
+      --enable-module-ecdh \
+    && make -j"${CABAL_JOBS}" \
+    && make DESTDIR=/opt/crypto-root install
+
+FROM crypto-base AS blst-builder
+
+ARG LIBBLST_COMMIT=8c7db7fe8d2ce6e76dc398ebd4d475c0ec564355
+
+WORKDIR /opt/crypto/blst
+RUN checkout-pinned supranational/blst "${LIBBLST_COMMIT}" \
+    && ./build.sh \
+    && install -Dm 0644 libblst.a /opt/crypto-root/usr/local/lib/libblst.a \
+    && install -Dm 0644 bindings/blst.h /opt/crypto-root/usr/local/include/blst.h \
+    && install -Dm 0644 bindings/blst_aux.h /opt/crypto-root/usr/local/include/blst_aux.h \
+    && mkdir -p /opt/crypto-root/usr/local/lib/pkgconfig \
+    && printf '%s\n' \
+      'prefix=/usr/local' \
+      'exec_prefix=${prefix}' \
+      'libdir=${exec_prefix}/lib' \
+      'includedir=${prefix}/include' \
+      '' \
+      'Name: libblst' \
+      'Description: BLS12-381 signature library' \
+      'Version: 0.3.14' \
+      'Libs: -L${libdir} -lblst' \
+      'Cflags: -I${includedir}' \
+      > /opt/crypto-root/usr/local/lib/pkgconfig/libblst.pc
+
+FROM crypto-base AS crypto-builder
+
+COPY --from=libsodium-builder /opt/crypto-root/ /
+COPY --from=secp256k1-builder /opt/crypto-root/ /
+COPY --from=blst-builder /opt/crypto-root/ /
+
+RUN ldconfig \
+    && ln -sf libsodium.pc /usr/local/lib/pkgconfig/libsodium-any.pc \
+    && ln -sf libsecp256k1.pc /usr/local/lib/pkgconfig/libsecp256k1-any.pc \
+    && ln -sf libblst.pc /usr/local/lib/pkgconfig/libblst-any.pc \
+    && pkg-config --print-errors --exists \
+      libsodium-any \
+      libsecp256k1-any \
+      'libblst-any >= 0.3.14'
+
+FROM crypto-builder AS build
+ARG LEDGER_COMMIT
+ARG CABAL_JOBS=8
+ENV CABAL_DIR=/root/.cabal
+WORKDIR /opt/cardano-ledger
+RUN <<'EOF'
+set -eu
+checkout-pinned IntersectMBO/cardano-ledger "${LEDGER_COMMIT}"
+mkdir adapter
+awk 'BEGIN { RS=""; ORS="\n\n" }
+     /^packages:/ { next }
+     /^source-repository-package/ && !/cardano-base.git/ { next }
+     { print }' cabal.project > replay.project
+cat >> replay.project <<'CABAL'
+packages: adapter
+          eras/allegra/impl eras/alonzo/impl eras/babbage/impl eras/conway/impl
+          eras/mary/impl eras/shelley/impl eras/byron/ledger/impl eras/byron/crypto
+          libs/cardano-ledger-binary libs/cardano-ledger-core libs/non-integral
+          libs/small-steps libs/cardano-data libs/vector-map
+tests: False
+benchmarks: False
+optimization: False
+program-options
+  ghc-options: -Wwarn
+package cardano-crypto-praos
+  flags: -external-libsodium-vrf
+CABAL
+EOF
+
+COPY cardano-ledger-dataset.cabal adapter/
+RUN cabal update --project-file=replay.project
+RUN echo 'packages: eras/byron/ledger/executable-spec eras/byron/chain/executable-spec libs/cardano-protocol' >> replay.project
+RUN --mount=type=cache,target=/root/.cabal/store,sharing=locked \
+    --mount=type=cache,id=conway-replay-dist,target=/opt/cardano-ledger/dist-newstyle,sharing=locked \
+    cabal build --project-file=replay.project --jobs="${CABAL_JOBS}" --only-dependencies exe:ledger-verify
+
+COPY app/Verification adapter/app/Verification
+COPY exe/Verify.hs adapter/exe/
+RUN --mount=type=cache,target=/root/.cabal/store,sharing=locked \
+    --mount=type=cache,id=conway-replay-dist,target=/opt/cardano-ledger/dist-newstyle,sharing=locked \
+    cabal build --project-file=replay.project --jobs="${CABAL_JOBS}" exe:ledger-verify \
+    && install -m 0755 "$(cabal list-bin --project-file=replay.project exe:ledger-verify)" /usr/local/bin/ledger-verify
+
+FROM ${HASKELL_IMAGE}
+ARG LEDGER_COMMIT
+LABEL io.cardano.ledger.revision="${LEDGER_COMMIT}"
+COPY --from=build /usr/local/bin/ledger-verify /usr/local/bin/
+COPY --from=crypto-builder /usr/local/lib/ /usr/local/lib/
+RUN ldconfig
+ENTRYPOINT ["/usr/local/bin/ledger-verify"]

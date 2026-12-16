@@ -1,0 +1,59 @@
+deleg-env = [
+    dePparams: protocol-parameters,
+    dePools: pools,
+    deDelegatees: spec-set<spec-credential>
+]
+
+cert-env = [
+    ceEpoch: epoch,
+    cePp: protocol-parameters,
+    ceVotes: [* gov-vote],
+    ceWdrls: withdrawals,
+    ceColdCreds: spec-set<spec-credential>
+]
+
+utxo-env = [
+    ueSlot: slot,
+    uePparams: protocol-parameters,
+    ueTreasury: spec-coin
+]
+
+ledger-env = [
+    leSlot: slot,
+    lePpolicy: (unsigned / null),
+    lePparams: protocol-parameters,
+    leEnactState: enact-state,
+    leTreasury: spec-coin
+]
+
+gov-env = [
+    geTxid: unsigned,
+    geEpoch: epoch,
+    gePparams: protocol-parameters,
+    gePpolicy: (unsigned / null),
+    geEnactState: enact-state,
+    geCertState: cert-state,
+    geRewardCreds: spec-set<spec-credential>
+]
+
+gov-step-env = [gov-env, unsigned]
+
+enact-env = [
+    eeGid: gov-action-id,
+    eeTreasury: spec-coin,
+    eeEpoch: epoch
+]
+
+ratify-env = [
+    reStakeDistrs: stake-distributions,
+    reCurrentEpoch: epoch,
+    reDreps: dreps,
+    reCcHotKeys: hot-keys,
+    reTreasury: spec-coin,
+    rePools: pools,
+    reDelegatees: vote-delegations
+]
+
+reward-update-env = [blocks-made, epoch-state]
+
+block-body-env = [enact-state, account]

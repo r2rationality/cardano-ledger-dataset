@@ -1,0 +1,7 @@
+__pycache__/
+.cache/
+dist-newstyle/
+*.hi
+*.o
+*.agdai
+_build/

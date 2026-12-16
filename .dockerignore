@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!build.nix
+!app/
+!exe/
+!test/
+!scripts/
+!cardano-ledger-dataset.cabal
+**/__pycache__
+**/*.pyc
+**/*.agdai
+**/*.o
+**/*.hi
+!cddl/
+!dataset/conway/proofs/**

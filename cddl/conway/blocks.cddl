@@ -1,0 +1,27 @@
+spec-header-body = [
+    bvkcold: spec-key,
+    bsize: unsigned,
+    slot: slot,
+    bhash: unsigned,
+    hBbsize: unsigned
+]
+
+spec-header = [
+    bhbody: spec-header-body,
+    bhsig: unsigned
+]
+
+spec-block = [
+    bheader: spec-header,
+    ts: spec-transactions,
+    bBodySize: unsigned,
+    bBodyHash: unsigned
+]
+
+spec-blocks = [* spec-block]
+
+block-body-state = [ledger-state, blocks-made]
+
+chain-state = [
+    chNewEpochState: new-epoch-state
+]

@@ -1,0 +1,110 @@
+spec-address =
+    [0, base-address] ; Left
+  / [1, bootstrap-address] ; Right
+
+base-address = [
+    baseNet: unsigned,
+    basePay: spec-credential,
+    baseStake: (spec-credential / null)
+]
+
+bootstrap-address = [
+    bootNet: unsigned,
+    bootPay: unsigned,
+    bootAttrsSize: unsigned
+]
+
+spec-timelock =
+    [0, unsigned] ; RequireSig
+  / [1, [* spec-timelock]] ; RequireAllOf
+  / [2, [* spec-timelock]] ; RequireAnyOf
+  / [3, unsigned, [* spec-timelock]] ; RequireMOf
+  / [4, slot] ; RequireTimeStart
+  / [5, slot] ; RequireTimeExpire
+
+timelock-script = [
+    timelock: spec-timelock,
+    tlScriptHash: unsigned,
+    tlScriptSize: unsigned
+]
+
+plutus-script = [
+    psScriptHash: unsigned,
+    psScriptSize: unsigned,
+    psScriptLanguage: language
+]
+
+spec-script =
+    [0, timelock-script] ; Left
+  / [1, plutus-script] ; Right
+
+spec-datum =
+    [0, unsigned] ; Left
+  / [1, unsigned] ; Right
+
+spec-output = [spec-address, [spec-coin, [(spec-datum / null), (spec-script / null)]]]
+
+spec-input = [unsigned, unsigned]
+
+redeemer-purpose =
+    0 ; Spend
+  / 1 ; Mint
+  / 2 ; Cert
+  / 3 ; Rewrd
+  / 4 ; Vote
+  / 5 ; Propose
+
+spec-witnesses = [
+    vkSigs: {* spec-key => unsigned},
+    scripts: spec-set<spec-script>,
+    txdats: spec-set<unsigned>,
+    txrdmrs: {* [redeemer-purpose, unsigned] => [unsigned, execution-units]}
+]
+
+spec-body = [
+    txIns: spec-set<spec-input>,
+    refInputs: spec-set<spec-input>,
+    txOuts: [* spec-output],
+    txFee: spec-coin,
+    mint: spec-coin,
+    txVldt: [(slot / null), (slot / null)],
+    txCerts: spec-certificates,
+    txWithdrawals: withdrawals,
+    txGovVotes: [* gov-vote],
+    txGovProposals: [* gov-proposal],
+    txDonation: spec-coin,
+    currentTreasury: (spec-coin / null),
+    txADhash: (unsigned / null),
+    txNetworkId: (unsigned / null),
+    txId: unsigned,
+    collateralInputs: spec-set<spec-input>,
+    collateralReturn: (spec-output / null),
+    totalCollateral: (spec-coin / null),
+    reqSignerHashes: spec-set<unsigned>,
+    scriptIntegrityHash: (unsigned / null)
+]
+
+spec-transaction = [
+    body: spec-body,
+    wits: spec-witnesses,
+    isValid: bool,
+    txAD: (unsigned / null),
+    txsize: unsigned
+]
+
+spec-transactions = [* spec-transaction]
+
+deposits = [* [deposit-purpose, spec-coin]]
+
+utxo-state = [
+    utxo: {* spec-input => spec-output},
+    fees: spec-coin,
+    deposits: deposits,
+    donations: spec-coin
+]
+
+ledger-state = [
+    lsUtxoSt: utxo-state,
+    lsGovSt: gov-state,
+    lsCertState: cert-state
+]

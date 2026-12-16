@@ -1,0 +1,102 @@
+"""Version 2 results, one corpus-relative path per sample."""
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+import re
+
+from dataset import RULES, require
+
+PROTOCOL_VERSION = "10.0"
+REQUIRED = {"version", "generated_at", "results"}
+OPTIONAL = {"protocol_version", "dataset_commit", "implementation_commit"}
+
+
+def validate(report):
+    require(isinstance(report, dict) and REQUIRED <= report.keys() <= REQUIRED | OPTIONAL
+            and report["version"] == "2",
+            "expected a version 2 report")
+    for field in {"implementation_commit", "dataset_commit"} & report.keys():
+        value = report[field]
+        if field == "dataset_commit" and value is None:
+            continue
+        require(isinstance(value, str) and re.fullmatch("[0-9a-f]{40}", value), f"invalid {field}")
+    require(type(report["generated_at"]) is int and report["generated_at"] >= 0, "invalid timestamp")
+    require(report.get("protocol_version", PROTOCOL_VERSION) == PROTOCOL_VERSION, "wrong protocol version for this corpus")
+    require(isinstance(report["results"], dict), "expected a results object")
+    for path, outcome in report["results"].items():
+        require(re.fullmatch(r"[a-z-]+/(valid|invalid)/[a-z0-9-]+-[0-9]{5}(-[a-z-]+)?", path)
+                and path.split("/")[0].upper() in RULES, f"invalid case path {path}")
+        require(outcome is True or isinstance(outcome, str) and
+                re.match(r"^(transition|state|incomplete|unsupported|error): .+", outcome),
+                f"invalid outcome for {path}")
+
+
+def outcome(result):
+    return "passed" if result is True else "failed"
+
+
+def failures(results):
+    return Counter(value.partition(": ")[0] for value in results.values() if value is not True)
+
+
+def cell(counts):
+    total = counts.total()
+    if not total:
+        return "—"
+    passed = counts["passed"]
+    return f"{100 * passed / total:.2f}% ({passed:,}/{total:,})"
+
+
+def render(paths, report, *, link_rules=True):
+    validate(report)
+    results = report["results"]
+    rules = defaultdict(lambda: defaultdict(Counter))
+    totals = defaultdict(Counter)
+    overall = Counter()
+    seen = set()
+    for path in paths:
+        require(path not in seen, f"duplicate sample {path}")
+        seen.add(path)
+        rule, category, _ = path.split("/")
+        result = results.get(path)
+        status = outcome(result)
+        rules[rule][category][status] += 1
+        totals[category][status] += 1
+        overall[status] += 1
+    require(seen, "no samples")
+    extra = results.keys() - seen
+    require(not extra, f"unknown result path {min(extra, default='')}")
+    reasons = failures(results)
+    if len(seen) > len(results):
+        reasons["missing"] = len(seen) - len(results)
+    stamp = datetime.fromtimestamp(report["generated_at"] / 1000, tz=timezone.utc)
+    title = "# Cardano ledger conformance report"
+    preview = not report.get("dataset_commit")
+    lines = [title + " (preview)" if preview else title, "",
+             f"Conway, protocol {PROTOCOL_VERSION} · {stamp:%Y-%m-%d %H:%M:%S UTC}", ""]
+    for field, label in (("dataset_commit", "Dataset"), ("implementation_commit", "Implementation")):
+        if commit := report.get(field):
+            lines.append(f"- {label} commit `{commit}`")
+    if lines[-1]:
+        lines.append("")
+    lines += [
+        f"**{cell(overall)} passed. {overall['failed']:,} failed.**", "",
+        "Valid inputs require acceptance and a complete matching successor. Invalid inputs require rejection.", "",
+        "| Rule | Valid | Invalid | Failed |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+
+    def row(label, group, bold=False):
+        valid, invalid = group["valid"], group["invalid"]
+        cells = [label, cell(valid), cell(invalid), f"{valid['failed'] + invalid['failed']:,}"]
+        if bold:
+            cells = [f"**{value}**" for value in cells]
+        return "| " + " | ".join(cells) + " |"
+
+    for rule in sorted(rules):
+        label = f"[{rule.upper()}](../../conway/{rule})" if link_rules and not preview else rule.upper()
+        lines.append(row(label, rules[rule]))
+    lines.append(row("Total", totals, bold=True))
+    if reasons:
+        lines += ["", "| Failure reason | Cases |", "| --- | ---: |"]
+        lines.extend(f"| {reason} | {count:,} |" for reason, count in sorted(reasons.items()))
+    return "\n".join(lines) + "\n"

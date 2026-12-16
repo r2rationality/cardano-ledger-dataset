@@ -1,0 +1,81 @@
+vote =
+    0 ; No
+  / 1 ; Yes
+  / 2 ; Abstain
+
+role =
+    0 ; CC
+  / 1 ; DRep
+  / 2 ; SPO
+
+gov-vote = [
+    gid: gov-action-id,
+    voter: [role, spec-credential],
+    vote: vote,
+    anchor: (spec-anchor / null)
+]
+
+gov-votes = [
+    gvCC: {* spec-credential => vote},
+    gvDRep: {* spec-credential => vote},
+    gvSPO: {* unsigned => vote}
+]
+
+committee = {* spec-credential => epoch}
+
+gov-action =
+    [0, protocol-update] ; ChangePParams
+  / [1, protocol-version] ; TriggerHardFork
+  / [2, withdrawals] ; TreasuryWithdrawal
+  / [3] ; NoConfidence
+  / [4, committee, spec-set<spec-credential>, fraction] ; UpdateCommittee
+  / [5, unsigned, (unsigned / null)] ; NewConstitution
+  / [6] ; Info
+
+gov-proposal = [
+    gpAction: gov-action,
+    gpPrevAction: gov-action-id,
+    gpPolicy: (unsigned / null),
+    gpDeposit: spec-coin,
+    gpReturnAddr: reward-address,
+    gpAnchor: spec-anchor
+]
+
+gov-signal =
+    [0, gov-vote] ; Left
+  / [1, gov-proposal] ; Right
+
+gov-signals = [* gov-signal]
+
+gov-action-state = [
+    gasVotes: gov-votes,
+    gasReturnAddr: reward-address,
+    gasExpiresIn: epoch,
+    gasAction: gov-action,
+    gasPrevAction: gov-action-id
+]
+
+gov-action-entry = [gov-action-id, gov-action-state]
+
+gov-action-entries = [* gov-action-entry]
+
+gov-state = gov-action-entries
+
+enact-state = [
+    esCc: [([committee, fraction] / null), gov-action-id],
+    esConstitution: [[unsigned, (unsigned / null)], gov-action-id],
+    esPv: [protocol-version, gov-action-id],
+    esPparams: [protocol-parameters, gov-action-id],
+    esWithdrawals: withdrawals
+]
+
+stake-distributions = [
+    stakeDistrVDeleg: {* vote-delegation => spec-coin},
+    stakeDistrPools: {* unsigned => spec-coin}
+]
+
+ratify-state = [
+    rsEnactState: enact-state,
+    rsRemoved: spec-set<gov-action-entry>,
+    rsDelay: bool
+]

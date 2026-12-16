@@ -1,0 +1,52 @@
+account = [
+    treasury: spec-coin,
+    reserves: spec-coin
+]
+
+snapshot = [
+    stake: {* spec-credential => spec-coin},
+    delegations: {* spec-credential => unsigned},
+    pools: pools
+]
+
+snapshots = [
+    mark: snapshot,
+    set: snapshot,
+    go: snapshot,
+    feeSS: spec-coin
+]
+
+reward-update = [
+    deltaT: integer,
+    deltaR: integer,
+    deltaF: integer,
+    rs: {* spec-credential => spec-coin}
+]
+
+optional-reward-update = (reward-update / null)
+
+pool-reap-state = [
+    prUtxoSt: utxo-state,
+    prAcnt: account,
+    prDState: deleg-state,
+    prPState: pool-state
+]
+
+epoch-state = [
+    epAcnt: account,
+    epSs: snapshots,
+    epLs: ledger-state,
+    epEs: enact-state,
+    epFut: ratify-state
+]
+
+blocks-made = {* unsigned => unsigned}
+
+new-epoch-state = [
+    neLastEpoch: epoch,
+    neBprev: blocks-made,
+    neBcur: blocks-made,
+    neEpochState: epoch-state,
+    neRu: optional-reward-update,
+    nePd: {* unsigned => spec-coin}
+]

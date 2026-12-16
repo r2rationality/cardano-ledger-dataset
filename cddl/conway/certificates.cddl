@@ -1,0 +1,61 @@
+pool-parameters = [
+    owners: spec-set<unsigned>,
+    cost: spec-coin,
+    margin: fraction,
+    pledge: spec-coin,
+    rewardAccount: spec-credential
+]
+
+pools = {* unsigned => pool-parameters}
+
+vote-delegation =
+    [0, spec-credential] ; VDelegCredential
+  / [1] ; VDelegAbstain
+  / [2] ; VDelegNoConfidence
+
+spec-certificate =
+    [0, spec-credential, spec-coin] ; Reg
+  / [1, spec-credential, (spec-coin / null)] ; Dereg
+  / [2, spec-credential, (vote-delegation / null), (unsigned / null), spec-coin] ; Delegate
+  / [3, unsigned, pool-parameters] ; Regpool
+  / [4, unsigned, epoch] ; Retirepool
+  / [5, spec-credential, spec-coin, spec-anchor] ; Regdrep
+  / [6, spec-credential, spec-coin] ; Deregdrep
+  / [7, spec-credential, (spec-credential / null)] ; Ccreghot
+
+spec-certificates = [* spec-certificate]
+
+deposit-purpose =
+    [0, spec-credential] ; CredentialDeposit
+  / [1, unsigned] ; PoolDeposit
+  / [2, spec-credential] ; DRepDeposit
+  / [3, gov-action-id] ; GovActionDeposit
+
+hot-keys = {* spec-credential => (spec-credential / null)}
+
+dreps = {* spec-credential => epoch}
+
+vote-delegations = {* spec-credential => vote-delegation}
+
+deleg-state = [
+    dsVoteDelegs: vote-delegations,
+    dsStakeDelegs: {* spec-credential => unsigned},
+    dsRewards: {* spec-credential => spec-coin}
+]
+
+pool-state = [
+    psPools: pools,
+    psFPools: pools,
+    psRetiring: {* unsigned => epoch}
+]
+
+governance-cert-state = [
+    gsDreps: dreps,
+    gsCcHotKeys: hot-keys
+]
+
+cert-state = [
+    csDState: deleg-state,
+    csPState: pool-state,
+    csGState: governance-cert-state
+]

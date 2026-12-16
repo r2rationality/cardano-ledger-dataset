@@ -1,0 +1,18 @@
+cabal-version: 3.0
+name: cardano-ledger-dataset
+version: 0.1.0.0
+build-type: Simple
+
+executable ledger-verify
+  hs-source-dirs: exe, app/Verification
+  main-is: Verify.hs
+  other-modules: Blocks, Certificates, Common, Epochs, Governance, Transactions
+  default-language: GHC2021
+  ghc-options: -Wall -threaded -rtsopts
+  build-depends:
+    base, cborg, bytestring, containers, text, microlens, mtl, transformers,
+    cardano-crypto-class, cardano-data, cardano-ledger-binary,
+    cardano-ledger-core, cardano-ledger-shelley, cardano-ledger-allegra,
+    cardano-ledger-mary, cardano-ledger-alonzo, cardano-ledger-babbage,
+    cardano-ledger-conway, cardano-slotting, cardano-strict-containers,
+    small-steps, vector-map, time, data-default

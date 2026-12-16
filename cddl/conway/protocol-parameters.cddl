@@ -1,0 +1,100 @@
+cost-models = [
+    lcmLanguageCostModels: [* [language, []]]
+]
+
+drep-thresholds = [
+    p1: fraction,
+    p2a: fraction,
+    p2b: fraction,
+    p3: fraction,
+    p4: fraction,
+    p5a: fraction,
+    p5b: fraction,
+    p5c: fraction,
+    p5d: fraction,
+    p6: fraction
+]
+
+pool-thresholds = [
+    q1: fraction,
+    q2a: fraction,
+    q2b: fraction,
+    q4: fraction,
+    q5: fraction
+]
+
+protocol-parameters = [
+    ppMaxBlockSize: unsigned,
+    ppMaxTxSize: unsigned,
+    ppMaxHeaderSize: unsigned,
+    ppMaxValSize: unsigned,
+    ppMaxCollateralInputs: unsigned,
+    ppMaxTxExUnits: execution-units,
+    ppMaxBlockExUnits: execution-units,
+    ppPv: protocol-version,
+    ppA: unsigned,
+    ppB: unsigned,
+    ppKeyDeposit: spec-coin,
+    ppPoolDeposit: spec-coin,
+    ppMonetaryExpansion: fraction,
+    ppTreasuryCut: fraction,
+    ppCoinsPerUTxOByte: spec-coin,
+    ppPrices: [],
+    ppMinFeeRefScriptCoinsPerByte: fraction,
+    ppMaxRefScriptSizePerTx: unsigned,
+    ppMaxRefScriptSizePerBlock: unsigned,
+    ppRefScriptCostStride: unsigned,
+    ppRefScriptCostMultiplier: fraction,
+    ppMinUTxOValue: spec-coin,
+    ppA0: fraction,
+    ppEmax: epoch,
+    ppNopt: unsigned,
+    ppCollateralPercentage: unsigned,
+    ppCostmdlsAssoc: cost-models,
+    ppDrepThresholds: drep-thresholds,
+    ppPoolThresholds: pool-thresholds,
+    ppGovActionLifetime: unsigned,
+    ppGovActionDeposit: spec-coin,
+    ppDrepDeposit: spec-coin,
+    ppDrepActivity: unsigned,
+    ppCcMinSize: unsigned,
+    ppCcMaxTermLength: unsigned
+]
+
+protocol-update = [
+    ppuMaxBlockSize: (unsigned / null),
+    ppuMaxTxSize: (unsigned / null),
+    ppuMaxHeaderSize: (unsigned / null),
+    ppuMaxValSize: (unsigned / null),
+    ppuMaxCollateralInputs: (unsigned / null),
+    ppuMaxTxExUnits: (execution-units / null),
+    ppuMaxBlockExUnits: (execution-units / null),
+    ppuPv: (protocol-version / null),
+    ppuA: (unsigned / null),
+    ppuB: (unsigned / null),
+    ppuKeyDeposit: (spec-coin / null),
+    ppuPoolDeposit: (spec-coin / null),
+    ppuMonetaryExpansion: (fraction / null),
+    ppuTreasuryCut: (fraction / null),
+    ppuCoinsPerUTxOByte: (spec-coin / null),
+    ppuPrices: ([] / null),
+    ppuMinFeeRefScriptCoinsPerByte: (fraction / null),
+    ppuMaxRefScriptSizePerTx: (unsigned / null),
+    ppuMaxRefScriptSizePerBlock: (unsigned / null),
+    ppuRefScriptCostStride: (unsigned / null),
+    ppuRefScriptCostMultiplier: (fraction / null),
+    ppuMinUTxOValue: (spec-coin / null),
+    ppuA0: (fraction / null),
+    ppuEmax: (epoch / null),
+    ppuNopt: (unsigned / null),
+    ppuCollateralPercentage: (unsigned / null),
+    ppuCostmdls: (cost-models / null),
+    ppuDrepThresholds: (drep-thresholds / null),
+    ppuPoolThresholds: (pool-thresholds / null),
+    ppuGovActionLifetime: (unsigned / null),
+    ppuGovActionDeposit: (spec-coin / null),
+    ppuDrepDeposit: (spec-coin / null),
+    ppuDrepActivity: (unsigned / null),
+    ppuCcMinSize: (unsigned / null),
+    ppuCcMaxTermLength: (unsigned / null)
+]
