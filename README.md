@@ -223,3 +223,208 @@ docker run --rm --network none --mount "type=bind,source=$PWD/.cache/generated,t
 ```
 
 Compare the entire generated tree with the checked-in files using `diff -qr dataset/conway .cache/generated/conway` in a Unix shell. Structural checks alone can miss changes to valid CBOR values.
+
+## Gaps in the Conway Agda specification
+
+The [property catalogue][properties] for [Agda revision `fdb12c13`][agda-revision] lists **16 proved results, four statements awaiting proof and two ideas**. The [dashboard](https://intersectmbo.github.io/formal-ledger-specifications/site/ledger-properties-dashboard.html) counts properties by proof status. It gives no measure of how much of a running node is verified.
+
+**The transaction-level proofs leave whole-chain ADA conservation open.** The refund theorem also assumes the deadline condition along the trace and concludes that a deposit entry disappears. Establishing who receives the money requires a separate proof.
+
+This analysis covers the [documented limits](#coverage-and-limits) at protocol 10.0 and compares the rules with [Haskell revision `a4219528`][haskell-revision]. The counterexamples below follow from reading the definitions. They have not been executed or type-checked in Agda. A synthetic state can refute a claim about all well-typed states. Demonstrating a production fault would also require a reachable history and evidence about the deployed code.
+
+- [Conditions on proved properties](#conditions-on-proved-properties)
+- [Open properties](#open-properties)
+- [Gaps in the executable oracle](#gaps-in-the-executable-oracle)
+- [Transferring proofs to implementations](#transferring-proofs-to-implementations)
+- [Recommended priorities](#recommended-priorities)
+
+### Conditions on proved properties
+
+#### Coin preservation and total supply
+
+| Gap | Can it be closed? | Consequence for the claim |
+|---|---|---|
+| [Fresh transaction IDs][ledger-freshness] | **Yes in the model.** Check freshness explicitly or adapt the proof to require only that new output keys, including collateral returns, are disjoint from surviving keys. For real transactions, justify the bytes hashed and rule out replay. A finite digest cannot be injective over arbitrary bodies. | [`UTXO`][utxo-freshness] and `LEDGER` assume the ID is absent from the current UTxO. The oracle accepts an ID as data. Colliding output keys can cause coin loss outside this assumption. Historical non-reuse of governance IDs requires a separate argument. |
+| [Injective key remapping][injective-key-remapping] | **Yes.** Prove that remapping keys injectively on the finite domain preserves the sum, by pairing each original entry with its image. The single-network premise makes dropping the network part of withdrawal addresses injective on the relevant keys. | The `CERTS` withdrawal equation and thus the combined `LEDGER` proof depend on this mathematical lemma. `UTXO` alone accounts for withdrawals entering its state on the valid path. The certificate side accounts for those coins leaving rewards. |
+| Whole-chain ADA conservation | **Yes for suitably constrained states.** Define the total including treasury and reserves. Prove the initial total, sufficient balances for every debit, and conservation through reward updates, pool reaping, governance payouts, donations, blocks and migrations. | [`LEDGER`][ledger-freshness] sums UTxO coin, fees, deposits, donations and reward balances. It proves a transaction equation. The [reward-domain theorem][reward-domain-theorem] preserves account membership across epoch processing. Neither result fixes reward amounts or proves the supply cap over a chain. |
+
+**Why freshness matters.** Suppose a surviving output `(X, 0)` holds 700. Another input worth 1,000 is spent to create 900 at `(X, 0)` with a fee of 100. The balance equation sees 1,000 on each side. The [left-biased union][left-biased-union] keeps the existing 700 and discards the new 900. With all other pots unchanged, the total falls from 1,700 to 800. This example uses a freely supplied ID. It gives no evidence that a corresponding hash collision occurred.
+
+**Why balanced updates alone are insufficient.** A [reward update][reward-update] with treasury change +1, reserve change −1, zero fee change and no rewards satisfies the flow and sign checks. On a synthetic state with zero reserves, [`applyRUpd`][applyrupd] clips the reserve result to zero while crediting the treasury. A supply proof must establish that generated and pending updates are affordable when applied.
+
+#### Proposal spending and deposits
+
+**Deposit growth and minimum spend.** Both [growth][deposit-growth] and [minimum spend][minimum-spend] take additivity of coin totals under pointwise map addition as a premise. Prove this by partitioning keys into those present in just one map and those shared by both. The growth lemma concerns the proposal update function. It does not say that every accepted transaction commits its proposals. A transaction marked `isValid = false` can take the collateral path.
+
+**Refund certificates.** The lower bound excludes stake and DRep deregistrations. **Keep the restriction or change the bound.** The [accounting][net-deposits] nets deposits against refunds. A proposal deposit of 100 and a deregistration refund of 60 require only 40 of net deposits. With a fee of 1 and no other payments, the equation can balance at 41. A general result should count gross refunds as funding or bound the net requirement. The existing theorem says nothing about a minimum amount of fresh wallet funds when refunds or withdrawals are available.
+
+**Matching governance deposits.** [`govDepsMatch`][govdepsmatch] compares sets of action keys. [`LEDGER`][ledger-deposits] preserves an initial match. [`EPOCH`][epoch-deposits] also assumes that actions marked for removal, including orphans, have deposits. Prove the initial relation, track queued removals through intervening transactions and establish uniqueness and amounts separately. Two states with the same deposit keys but different amounts pass the key comparison.
+
+The [`CHAIN` theorem][chain-theorem] has a further restriction. Its named successor `cs'` reinstates the **old** epoch state except for the ledger field. The [actual rule][chain-step] retains the **ticked** epoch state with the updated ledger field. If the tick changes the enactment state or snapshots, the theorem’s successor cannot represent that result. The theorem also carries a separate reference-script-size bound. Generalize it to arbitrary successors and use the actual tick and block derivations, with the size bound at the appropriate state. The published type alone cannot justify matching across every boundary.
+
+#### Eventual governance refunds
+
+The [formal theorem][refund-deadline] starts with a matching state and a present, unexpired action. For expiry epoch `E`, it assumes that **each state on the trace**, including the final one, satisfies either “the deposit is gone” or “the last processed epoch is at most `E + 1`.” It also assumes the final epoch is at least `E + 2`. At that point the second alternative is impossible. The proof is valid, but the premise supplies the central fact about the deadline.
+
+Three distinct guarantees require different work.
+
+1. **Removal by a deadline looks provable by induction.** Show that a surviving expired action enters [the removal set of `RATIFIES`][ratification-removals] at `E + 1`, that the [next epoch][next-epoch] removes the associated deposit, and that later transactions cannot reuse the same action ID. Handle earlier enactment and orphan removal too.
+2. **Progress needs an external assumption.** A finite trace may end before the deadline. A later slot does not ensure [`NEWEPOCH`][newepoch] advances over a missed epoch. Require processing of the intervening boundaries or specify and verify catch-up. A wall-clock guarantee also needs chain progress.
+3. **Correct payout needs a separate proof.** [Epoch accounting][epoch-accounting] credits eligible reward accounts and routes unclaimed value to the treasury. Registration at proposal time does not ensure registration at payout. Prove the amount and destination for both paths, including two equal deposits returned to one address. Check that grouping preserves multiplicity when it drops action IDs. The [Haskell rule][haskell-refunds] processes each removed action separately.
+
+A missing deposit key alone cannot distinguish a correct refund, a treasury transfer, or a bookkeeping loss. A proof of the [CIP-1694 lifecycle](https://cips.cardano.org/cip/CIP-1694#lifecycle) would need to specify both timing and payout.
+
+### Open properties
+
+The catalogue states the first four properties in Agda. The last two still need formal statements.
+
+#### Credential deposits match reward accounts
+
+**Likely provable as equality of membership.** The [claim][credential-deposits] uses Agda equality `≡`. For sets represented by lists, identical membership does not in general imply identical order or representation. Use extensional equality `≡ᵉ` as in the governance-deposit predicate, or prove that both representations remain identical. A [withdrawal][withdrawal] can put zeroed accounts first without changing the deposit keys.
+
+Prove the two domains change together under [registration, delegation and deregistration][credential-certificates], then lift through certificate lists, transactions, blocks and epochs. Handle collateral-only transitions by showing both domains stay fixed. Until then, a proof of total coin alone cannot rule out a reward account with no corresponding deposit or an orphaned credential deposit. Domain equality would still leave deposit amounts open.
+
+#### Well-formed protocol parameters
+
+**False over arbitrary states as written.** The [predicate][parameter-invariant] checks current parameters only. Choose a well-formed current set and a pending `fut.es` with `maxTxSize = 0`. At the next boundary [`EPOCH` installs the pending enactment state][staged-enactment]. An empty block need not exercise any transaction-size check. The new parameters violate [the positivity test][positive-parameters]. The [definition of invariant][definition-of-invariant] ranges over all related states, including synthetic states.
+
+**Repair.** Prove a stronger invariant covering current and staged parameters and all pending parameter updates, starting from a valid initial or migrated state. Use [proposal admission][proposal-admission] and preservation under ratification and enactment. Separately prove the foreign update test below. The [nonempty update-group theorem][parameter-groups] establishes that an accepted update belongs to a parameter group. It leaves positivity of the updated fields and economic safety open.
+
+#### Enactment changes only at an epoch boundary
+
+**Likely provable for the concrete clock.** Inspect [`CHAIN`][chain-step], [`TICK`][tick] and [`NEWEPOCH`][newepoch]. The non-advancing branch leaves enactment untouched. Block processing changes the ledger and block counts. The two advancing branches require `lastEpoch + 1`. The [claim][epoch-step] uses `sucᵉ lastEpoch`. For the [abstract clock][abstract-clock], supply the law equating these expressions, prove it for the concrete clock, or align the statement with the rule.
+
+The missing result concerns **when** a change can occur. It would leave open whether the right action was selected, whether every required change happens, and whether a hard fork migrates state correctly.
+
+#### Active DReps remain unchanged without proposals
+
+**False as written.** The [formula][dormant-dreps] applies both queries to the same state. With no proposals and one delegated representative (DRep) expiring at epoch 10, [`activeInEpoch`][drep-activity] includes that DRep at 10 and excludes it at 11.
+
+**Repair.** Compare the state before and after the [epoch transition][epoch-transition] that increments expiry dates when no active actions remain. Use the actual post-removal and expiry filter, show successor preserves and reflects order, and isolate the boundary from later registrations and retirements. [Equivalence on non-expired DReps][expired-dreps] and [delegation to registered DReps or special choices][vote-delegations] remain useful. Neither guarantees that a dormant epoch preserves active voting eligibility.
+
+#### Last vote at chain level
+
+**Likely provable with qualifications.** The [`GOVS` result][govs-result] assumes the transaction ID differs from the action’s originating ID. The [`LEDGER` proof][ledger-proof] exploits proposals preceding votes and requires `isValid = true`. It establishes the immediate transaction result.
+
+Define the last effective vote for a voter, role and action on a particular trace. Prove its persistence through subsequent steps that preserve that action and voter, and specify reset events. A later transaction can [discard deregistered DRep votes][orphan-votes], and an epoch can remove the action entirely. Unconditional retention is too strong. Correct recording alone establishes neither voting weight at ratification nor the outcome of the tally.
+
+#### Voting power after a self-funded proposal
+
+**Plausible for the deposit component. False as an unconditional claim about an entire transaction.** [The stake calculation][voting-stake] adds UTxO coin, reward balance and governance deposits attributed to the return credential. If 100 leaves that credential’s UTxO and 100 is credited as its deposit, the transfer alone is neutral. If the same credential also pays a fee of 1, it loses 101 in spendable coin and gains 100 in deposit stake. Its voting stake falls by 1.
+
+Compare equivalent snapshots with the same credential, delegation, active representative and other flows. Isolate the deposit from fees, transfers and changes in the voting denominator. A proof of unchanged absolute stake under those conditions would still leave relative voting power open.
+
+### Gaps in the executable oracle
+
+Some gaps require changing the transition rules. Others arise when the dataset chooses concrete values for abstract Agda interfaces. A replacement instance must satisfy the interface laws. Changing a rule also requires revisiting its computational proof and affected invariants.
+
+| Documented gap | Can it be closed? | What remains outside the evidence |
+|---|---|---|
+| [Structured cases and production CBOR](#what-the-executable-model-leaves-out) | **Yes, as a separate layer.** Specify decoding, era-specific acceptance, malformed cases and preservation of the original bytes that feed hashes and signatures. Relate successful decodes to model values. | A ledger rejection occurs after decoding. Agreement on structured values cannot establish wire acceptance, agreement on signed bytes or safe handling of malformed data. |
+| [Network constants][network-constants] | **Yes.** Bind the configuration to the target chain and test the transition points. The instance fixes network 0, 4,320 slots per epoch, 10-slot windows and a maximum-supply parameter of 1. | The fixture outcomes cannot validate production address filtering, reward calculations, timing or monetary parameters. A theorem quantified over lawful configurations can still apply when instantiated appropriately. |
+| [Era transitions][era-transitions] | **Yes, across specifications.** Define the version-dependent rules and state translations, then prove invariants across each migration. | Changing a version field says little about the first state or transaction in another era. Conway proofs do not automatically extend to other eras. |
+| [Coin-only values][values] | **Yes, with a richer [value algebra][value-algebra].** Model policy and asset IDs, signed mint and burn quantities, bundle sizes, policies and redeemer indices. Prove a per-asset balance equation allowing authorized supply changes. | The oracle uses size 1 and no policies. `coin mint = 0` constrains ADA. It cannot certify native-token conservation, minting authorization or multi-asset collateral returns. |
+| [Arithmetic](cddl/conway/primitives.cddl) | **Yes, per implementation.** Prove bounds on intermediate operations as well as stored values, or use checked arithmetic with specified failure behavior. Match rounding and conversion points. | Mathematical integers and exact fractions hide overflow, narrowing, underflow and rounding differences in fees, balances, votes, rewards and slot boundaries. Some model coin cases exceed 64 bits. |
+| [Shared external answers](app/Generation/Wire.hs#L70-L94) | **Yes.** Key verdicts by actual verification inputs and sizes by output. Extend the [Plutus interface][plutus-interface] beyond its single Boolean. The always-true proof-of-possession callback has no identified Conway consumer. | One verdict per kind and one size per case exclude mixed witnesses, mixed script results and heterogeneous output sizes, even across a trace. They can conceal a call on the wrong input. |
+| [Hashes and signatures][hashes-and-signatures] | **Partly.** Derive IDs, key and script hashes, datum, auxiliary-data and script-integrity commitments from the right bytes. Connect real verification. State collision resistance and unforgeability as cryptographic assumptions. | Numeric IDs, supplied hashes, identity hashes and a constant integrity hash allow tests of which witnesses the rules require. They cannot establish body binding, ownership or authorization. Conservation is compatible with transferring the correct sum to the wrong party. |
+| [Sizes and fees][sizes-and-fees] | **Yes.** Compute actual transaction, script, value and output sizes, including collateral returns, and use the protocol fee schedule. | The checks operate on supplied or simplified sizes. Acceptance cannot certify the real minimum fee, minimum output coin, or byte limits. |
+| [Plutus, execution budgets and time][plutus-execution-budgets-and-time] | **Yes, with substantial integration.** Connect a versioned evaluator, script bytes, cost models, language views, transaction contexts, prices and slot-to-time translation, including conversion failures. Verify that interface against the intended semantics. | Native timelocks are evaluated. Witness selection, declared units and the collateral branch can be tested. The oracle uses placeholder contexts and times and a zero execution fee. It cannot establish actual script success, budget sufficiency, correct time ranges or the right collateral decision for a real script. |
+| [Addresses][addresses] | **Yes.** Retain raw address data where observable and prove any projection valid for each use. [Conway retires pointer staking][pointer-staking] while keeping funds spendable. | Omitting pointers and keeping only bootstrap attribute size prevents full address, encoding and witness fidelity. The omission alone gives no reason to count pointer stake in Conway. |
+| [Pool records and retirement][pool-records-and-retirement] | **Yes, by extending the rule.** Include relevant VRF keys, relays and metadata. Supply the current epoch to `POOL` and check registration and the retirement interval. | The [Haskell Conway pool rule][haskell-conway-pool-rule] [requires registration and `current < retirement ≤ current + Emax`][haskell-retirement]. Agda can schedule an unknown pool or an invalid epoch. This is a concrete acceptance difference with potential downstream effects on retirement and deposit scheduling. |
+| [Previous governance IDs][gov] | **Yes.** Restrict or normalize unused fields and prove the projection is harmless. Information and treasury withdrawal actions have no meaningful predecessor in this type. | Distinct input records can represent the same action. Raw round-trip fidelity is lost. No broken parent check follows for action types that require a predecessor. |
+| [Redeemer indexing][redeemer-indexing] | **Yes.** Specify the order and lookup for every purpose and prove agreement with the production representation, especially when permuting a set. | An adapter can associate the wrong redeemer with a spend, withdrawal, certificate, vote or proposal. A constant script verdict can mask that difference. |
+| [Split deposit storage][split-deposit-storage] | **Yes, per adapter.** Reconstruct the unified map by purpose and amount and prove the relation survives every relevant rule. | The bisimulation relates two Agda representations for `LEDGER` and `LEDGERS`. A correct total can hide a wrong owner or purpose. Equivalence with a native implementation or its epoch processing remains open. |
+| [Incremental rewards][tick] | **Yes, by a refinement proof.** Show all permitted schedules of partial computation produce the same completed update, applied exactly once at the right boundary. | The model represents absent or complete updates. It cannot detect errors in resuming, completing or timing an incremental update. |
+| [Skipped epochs][newepoch] | **Yes with an explicit contract.** Require the caller to deliver each boundary or define and prove repeated ticking, including empty epochs. | From last epoch 10, a direct tick into 12 takes the non-advancing branch. Later slots alone cannot establish progress of rewards, retirements, enactments or refunds. |
+| [Block commitments and limits][bbody] | **Yes at the validation boundary.** Compute the size and hash from the body and enforce header and block limits in the responsible layer. | Two matching supplied fields can both be wrong about the transactions. Declared execution-unit and reference-script checks remain, but `BBODY` success cannot establish complete block validity. |
+| [Consensus and node behavior][consensus-and-node-behavior] | **Only by composition.** Relate the ledger to header verification, leader election, chain selection, rollback, networking and mempool rules under their own assumptions. | `CHAIN` and `CHAINS` describe ledger effects of supplied blocks. They do not prove finality, chain growth, transaction inclusion, rollback safety, propagation or mempool acceptance. |
+
+### Transferring proofs to implementations
+
+| Gap | Can it be closed? | Consequence today |
+|---|---|---|
+| [Protocol-update decision procedure][protocol-update-decision-procedure] | **Likely yes.** Prove the [optional-field test][optional-field-test] agrees with preservation. For a passing update each protected field stays positive or receives a positive value. For a failing one, exhibit a well-formed record on which the update installs zero. | Both directions are postulated in the foreign instance. The computed test has no checked link to the abstract condition. Proving it would still leave the [chain invariant](#well-formed-protocol-parameters) open. |
+| [Signature correctness][signature-correctness] | **Impossible for some current mocks.** The signer returns 0. With the constant-false verifier even that signature fails for a matching key pair, contradicting [the required law][signing-law]. Separate arbitrary test verdicts from a lawful signing instance or prove the evaluator needs only a decidable predicate. | The proof field raises an error if forced. Even a lawful sign-and-verify round trip alone would not prove resistance to forgery. |
+| [Timelock conversion][timelock-conversion] and [coercions](app/Oracle/Oracle.agda#L148-L200) | **Yes.** Give a structurally recursive converter and replace `TrustMe` with typed conversions or proofs of representation equality. | Termination and representation compatibility of those wrappers are trusted. These escape hatches do not by themselves refute a proof in a separate safe module. |
+| Partial conversion of [blocks][block-conversion] and [reward updates][reward-conversion] | **Yes.** Check dependent constraints in a total decoder and distinguish malformed input, conversion failure, rule rejection and execution failure. | A schema-shaped record can fail before the rule runs. That failure gives no evidence that a ledger predicate rejected the input. |
+| [Fixture serialization](app/Generation/Wire.hs) and [normalization](scripts/typed.py) | **Yes for a defined format.** Prove decode-after-encode and that normalized equality captures exactly the intended state equivalence. Justify ignored order under subsequent rules. | Fixtures and answers are serialized separately. Repeatability can reproduce a shared error. Equal normalized files need not imply identical behavior on the next step if an operation observes discarded order. |
+| Extraction, GHC, adapters and scoring | **Reduce the trusted base.** Verify translations or validate outputs with an independent proof checker. Tie the executable, configuration and submitted outputs to the reviewed revision. | Agda’s safe proofs alone cannot certify the generated program, the binary that produced a submission, or the report. |
+| [Finite coverage](#finite-input-coverage) | **Not by enumeration alone.** Add paired boundary cases, reachable histories and traces that spend prior outputs. Use induction or a justified finite abstraction for universal results. | The 23,753 cases span 25 rules and 99 families. Constructor labels and rule counts cannot show all premises or branches were checked. All 27 length-three `LEDGERS` fixtures fail, so extending those prefixes cannot exercise a fourth transaction. |
+| [Observations and rejection reasons](scripts/haskell.py) | **Yes for specified observations.** Compare full successors, including deposits and proposals, and model error classes, failing positions and events where required. | The generic verifier compares final modeled states or rejection. The Haskell replay compares full successes only for six certificate rules, counts proposals at `LEDGER` and sees only the `UTXOS` decision. Partial matches are incomplete. A rejection for the wrong reason can pass. |
+| [Implementation proof](app/Oracle/Rules.agda) and [finite traces](app/Oracle/Completeness.agda) | **Possible for a specified implementation and domain.** Bind the actual corpus, input decoding, external profile, full observation and native semantics. Prove row agreement and both reduction laws with the same reconstruction, or prove direct forward and backward simulation. Establish and preserve the state relation. | Generated obligations provide types and counts. The [interval example](dataset/conway/proofs/interval.cpp) covers a slot predicate. Neither supplies universal conformance. The trace theorem assumes step agreement at every state and signal and yields finite-sequence agreement, leaving liveness open. |
+
+### Recommended priorities
+
+1. **Make the strongest claims precise.** Correct the DRep statement, strengthen the parameter invariant and generalize the chain deposit theorem. Separate deposit removal, payment and progress.
+2. **Close the accounting argument.** Prove the two finite-map lemmas, justify freshness, and establish sufficient balances and conservation through epoch processing.
+3. **Address known acceptance differences and trust assumptions.** Start with pool retirement, lawful external interfaces, the update decision proof and total conversions. Add size, multi-asset and script semantics where production validity is required.
+4. **Prove that each property carries over to the implementation.** A property concerning coin totals needs a relation that preserves those totals. A refund or voting property also needs identities, amounts, eligibility and history. Full conformance demands both acceptance directions and preservation of the state relation across steps.
+
+**Agda proves specific conditional properties of the Conway transition system. The dataset tests agreement on recorded examples.** A corresponding claim about production Cardano must also identify the initial states, external assumptions, implementation correspondence and progress assumptions on which it relies.
+
+[agda-revision]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/README.md
+[haskell-revision]: https://github.com/IntersectMBO/cardano-ledger/blob/a421952868e225edda780cc4b297c69a3843f1d0/README.md
+[ledger-freshness]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Ledger/Properties/PoV.lagda.md?plain=1#L35-L66
+[utxo-freshness]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Utxo/Properties/PoV.lagda.md?plain=1#L51-L57
+[injective-key-remapping]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Certs/Properties/PoV.lagda.md?plain=1#L48-L78
+[reward-domain-theorem]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Epoch/Properties/ConstRwds.lagda.md?plain=1#L71-L112
+[left-biased-union]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Utxo.lagda.md?plain=1#L516-L540
+[reward-update]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Rewards.lagda.md?plain=1#L487-L498
+[applyrupd]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Epoch.lagda.md?plain=1#L385-L405
+[deposit-growth]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Utxo/Properties/GenMinSpend.lagda.md?plain=1#L54-L91
+[minimum-spend]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Utxo/Properties/MinSpend.lagda.md?plain=1#L53-L66
+[net-deposits]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Utxo.lagda.md?plain=1#L462-L481
+[govdepsmatch]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Ledger/Properties/Base.lagda.md?plain=1#L56-L67
+[ledger-deposits]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Ledger/Properties/GovDepsMatch.lagda.md?plain=1#L45-L68
+[epoch-deposits]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Epoch/Properties/GovDepsMatch.lagda.md?plain=1#L78-L99
+[chain-theorem]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Chain/Properties/GovDepsMatch.lagda.md?plain=1#L53-L108
+[chain-step]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Chain.lagda.md?plain=1#L91-L113
+[refund-deadline]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Chain/Properties/EventuallyRefunded.lagda.md?plain=1#L108-L184
+[ratification-removals]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Ratify.lagda.md?plain=1#L732-L759
+[next-epoch]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Epoch.lagda.md?plain=1#L640-L657
+[newepoch]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Epoch.lagda.md?plain=1#L814-L840
+[epoch-accounting]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Epoch.lagda.md?plain=1#L724-L748
+[haskell-refunds]: https://github.com/IntersectMBO/cardano-ledger/blob/a421952868e225edda780cc4b297c69a3843f1d0/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Epoch.hs#L183-L197
+[credential-deposits]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Chain/Properties/CredDepsEqualDomRwds.lagda.md?plain=1#L49-L59
+[withdrawal]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Certs.lagda.md?plain=1#L597-L612
+[credential-certificates]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Certs.lagda.md?plain=1#L444-L465
+[parameter-invariant]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Chain/Properties/PParamsWellFormed.lagda.md?plain=1#L44-L48
+[staged-enactment]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Epoch.lagda.md?plain=1#L775-L805
+[positive-parameters]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/PParams.lagda.md?plain=1#L261-L276
+[definition-of-invariant]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Interface/STS.lagda.md?plain=1#L184-L188
+[proposal-admission]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Gov.lagda.md?plain=1#L511-L529
+[parameter-groups]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Ledger/Properties/ChangePPGroup.lagda.md?plain=1#L51-L61
+[tick]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/RewardUpdate.lagda.md
+[epoch-step]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Chain/Properties/EpochStep.lagda.md
+[abstract-clock]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Core/Specification/Epoch.lagda.md?plain=1#L33-L87
+[dormant-dreps]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Epoch/Properties/NoPropSameDReps.lagda.md?plain=1#L39-L43
+[drep-activity]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Gov/Actions.lagda.md?plain=1#L524-L529
+[epoch-transition]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Epoch.lagda.md?plain=1#L691-L698
+[expired-dreps]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Epoch/Properties/ExpiredDReps.lagda.md
+[vote-delegations]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Certs/Properties/VoteDelegsVDeleg.lagda.md
+[govs-result]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Gov/Properties/LastVoteApplied.lagda.md?plain=1#L78-L90
+[ledger-proof]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Ledger/Properties/LastVoteApplied.lagda.md?plain=1#L109-L143
+[orphan-votes]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Ledger.lagda.md?plain=1#L136-L144
+[voting-stake]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Epoch.lagda.md?plain=1#L448-L491
+[network-constants]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Core/Foreign/Epoch.agda#L12-L29
+[era-transitions]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Enact.lagda.md?plain=1#L172-L181
+[value-algebra]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/TokenAlgebra/Base.lagda.md
+[plutus-interface]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Foreign/Script/Structure.agda#L48-L66
+[hashes-and-signatures]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Foreign/ExternalStructures.agda#L64-L84
+[sizes-and-fees]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Utxo.lagda.md?plain=1#L579-L604
+[plutus-execution-budgets-and-time]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Foreign/ExternalStructures.agda#L89-L119
+[addresses]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Core/Specification/Address.lagda.md?plain=1#L90-L107
+[pointer-staking]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Certs.lagda.md?plain=1#L382-L396
+[pool-records-and-retirement]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/Certs.lagda.md?plain=1#L482-L515
+[haskell-conway-pool-rule]: https://github.com/IntersectMBO/cardano-ledger/blob/a421952868e225edda780cc4b297c69a3843f1d0/eras/conway/impl/src/Cardano/Ledger/Conway/Era.hs#L254
+[haskell-retirement]: https://github.com/IntersectMBO/cardano-ledger/blob/a421952868e225edda780cc4b297c69a3843f1d0/eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Pool.hs#L307-L323
+[redeemer-indexing]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Foreign/ExternalStructures.agda#L92-L114
+[split-deposit-storage]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Conformance/Equivalence.lagda.md?plain=1#L415-L450
+[consensus-and-node-behavior]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Introduction.lagda.md?plain=1#L87-L106
+[protocol-update-decision-procedure]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Foreign/ExternalStructures.agda#L39-L60
+[optional-field-test]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Specification/PParams.lagda.md?plain=1#L334-L342
+[signature-correctness]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Core/Foreign/Crypto/Structure.agda#L17-L30
+[signing-law]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Core/Specification/Crypto.lagda.md?plain=1#L59-L63
+[timelock-conversion]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Foreign/Transaction.agda#L22-L31
+[block-conversion]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Foreign/Chain.agda#L60-L74
+[reward-conversion]: https://github.com/IntersectMBO/formal-ledger-specifications/blob/fdb12c13ab647f4d30959961a88c7f01869f25ef/src/Ledger/Conway/Foreign/Rewards.agda#L60-L82
