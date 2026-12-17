@@ -318,7 +318,7 @@ def case_paths(root):
     require(not paths, "extra cases")
 
 
-def read_corpus(root, *, rules=None):
+def read_corpus(root, *, rules=None, inputs_only=False):
     require(root.is_dir(), f"expected a corpus directory at {root}")
     require(set(os.listdir(root)) == {*map(str.lower, RULES), "proofs"}, "unexpected corpus entries")
     require(set(os.listdir(root / "proofs")) == set(PROOFS), "unexpected proof files")
@@ -327,12 +327,14 @@ def read_corpus(root, *, rules=None):
             continue
         valid = "/valid/" in path
         folder = root / path
-        groups = file_groups(rule, valid)
-        require(set(os.listdir(folder)) == groups.keys(), path)
+        read_expected = valid and not inputs_only
+        groups = file_groups(rule, read_expected)
+        if not inputs_only:
+            require(set(os.listdir(folder)) == groups.keys(), path)
         for group, names in groups.items():
             require(set(os.listdir(folder / group)) == names.keys(), f"wrong files at {path}/{group}")
         inputs, expected = {}, None
-        for relative, name, role, output in files(rule, valid):
+        for relative, name, role, output in files(rule, read_expected):
             data = (folder / relative).read_bytes()
             checked = validate_payload(name, data, f"{path}/{relative}", output=output)
             if output:
@@ -340,7 +342,7 @@ def read_corpus(root, *, rules=None):
                 expected = data
             else:
                 inputs[role] = data
-        require(path == sample_path(case, inputs, expected is not None), f"incorrect case {path}")
+        require(path == sample_path(case, inputs, valid), f"incorrect case {path}")
         yield Sample(path, case, inputs, expected)
 
 
@@ -374,27 +376,18 @@ def typed_results(root, samples, *, rules=None):
     require(not remaining, "extra responses")
 
 
-def rejected(sample, reason=""):
-    if sample.expected is None:
-        return True
-    return "transition: " + (reason or "rejected a valid input")
-
-
-def accepted(sample, actual):
-    if sample.expected is None:
-        return "transition: accepted an invalid input"
-    expected = typed.decode(sample.state_type, sample.expected, normalize=True)
-    return True if expected == actual else "state: successor mismatch"
-
-
 def full_result(sample, data):
     if isinstance(data, str):
         return data
     if data == sample.expected:
         return True
     if data is None:
-        return rejected(sample)
-    return accepted(sample, typed.decode(sample.state_type, data, normalize=True))
+        return "transition: rejected a valid input"
+    if sample.expected is None:
+        return "transition: accepted an invalid input"
+    expected = typed.decode(sample.state_type, sample.expected, normalize=True)
+    actual = typed.decode(sample.state_type, data, normalize=True)
+    return True if expected == actual else "state: successor mismatch"
 
 
 def main():

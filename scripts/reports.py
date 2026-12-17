@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 import re
 
 from dataset import RULES, SCENARIOS, require
-from haskell import SCOPE
 
 PROTOCOL_VERSION = "10.0"
 REQUIRED = {"version", "generated_at", "results"}
@@ -28,7 +27,7 @@ def validate(report):
         require(re.fullmatch(r"[a-z-]+/(valid|invalid)/[a-z0-9-]+-[0-9]{5}(-[a-z-]+)?", path)
                 and path.split("/")[0].upper() in RULES, f"invalid case path {path}")
         require(outcome is True or isinstance(outcome, str) and
-                re.match(r"^(transition|state|incomplete|unsupported|error): .+", outcome),
+                re.match(r"^(transition|state|unsupported|error): .+", outcome),
                 f"invalid outcome for {path}")
 
 
@@ -40,7 +39,7 @@ def cell(counts):
     return f"{100 * passed / total:.2f}% ({passed:,}/{total:,})"
 
 
-def render(paths, report, *, link_rules=True, replay_image=None):
+def render(paths, report, *, link_rules=True):
     validate(report)
     results = report["results"]
     rules = defaultdict(lambda: defaultdict(Counter))
@@ -74,15 +73,12 @@ def render(paths, report, *, link_rules=True, replay_image=None):
     for field, label in (("dataset_commit", "Dataset"), ("implementation_commit", "Implementation")):
         if commit := report.get(field):
             lines.append(f"- {label} commit `{commit}`")
-    if replay_image:
-        lines.append(f"- Haskell replay image `{replay_image}`")
     if lines[-1]:
         lines.append("")
-    rule_heading = "Rule (comparison scope)" if replay_image else "Rule"
     lines += [
         f"**{cell(overall)} passed. {overall['failed']:,} failed.**", "",
         "Valid inputs require acceptance and a complete matching successor. Invalid inputs require rejection.", "",
-        f"| {rule_heading} | Valid | Invalid | Passed | Failed |",
+        "| Rule | Valid | Invalid | Passed | Failed |",
         "| --- | ---: | ---: | ---: | ---: |",
     ]
 
@@ -96,8 +92,6 @@ def render(paths, report, *, link_rules=True, replay_image=None):
 
     for rule in sorted(rules):
         label = f"[{rule.upper()}](../../conway/{rule})" if link_rules and not preview else rule.upper()
-        if replay_image:
-            label += f" (`{SCOPE[rule.upper()]}`)"
         lines.append(row(label, rules[rule]))
     lines.append(row("Total", totals, bold=True))
     if reasons:

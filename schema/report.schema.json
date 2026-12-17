@@ -20,7 +20,7 @@
       "additionalProperties": {
         "oneOf": [
           {"const": true},
-          {"type": "string", "pattern": "^(transition|state|incomplete|unsupported|error): .+"}
+          {"type": "string", "pattern": "^(transition|state|unsupported|error): .+"}
         ]
       }
     }
