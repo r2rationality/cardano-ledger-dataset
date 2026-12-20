@@ -78,7 +78,7 @@ Verify the results without Docker.
 python scripts/verify.py dataset/conway --actual .cache/haskell --implementation haskell --preview
 ```
 
-Use the same `--rule` filters for generation and verification. The generator accepts `--image TAG` and prints the image ID and ledger revision when labeled. Record that revision with `--implementation-commit`.
+Use the same `--rule` filters for generation and verification. The generator accepts `--image TAG` and prints the image ID and ledger revision when labeled. Record that revision with `--implementation-commit`. `--reasons FILE` also writes a new JSON file with the image ID, the revision and Haskell's rejection text for each rejected case, keyed by corpus path. The verifier does not read it.
 
 The [Haskell adapter](app/Verification) constructs native signatures and recomputes block body sizes and hashes. It submits complete modeled successors only for `CERT`, `CERTS`, `DELEG`, `POOL`, `GOVCERT` and `PRE-CERT`. It [runs `CERTS` with an empty list for `PRE-CERT`](app/Verification/Certificates.hs#L126-L134). Partial or decision-only acceptances and skipped translations, including abstract Plutus inputs, produce `unsupported`. Explicit rejections can still pass.
 
